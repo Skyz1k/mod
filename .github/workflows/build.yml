@@ -1,0 +1,577 @@
+name: Build Aether Client
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Install Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.2.1'
+
+      - name: Create project
+        run: |
+          mkdir -p src/main/java/dev/aether
+          mkdir -p src/main/resources
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven {
+                      url = 'https://maven.fabricmc.net/'
+                  }
+                  gradlePluginPortal()
+                  mavenCentral()
+              }
+          }
+
+          rootProject.name = 'AetherClient'
+          EOF
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx3G
+          org.gradle.parallel=true
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'fabric-loom' version '1.14.+'
+          }
+
+          version = '1.21.11'
+          group = 'dev.aether'
+
+          base {
+              archivesName = 'AetherClient'
+          }
+
+          repositories {
+              mavenCentral()
+          }
+
+          dependencies {
+              minecraft "com.mojang:minecraft:1.21.11"
+
+              mappings loom.officialMojangMappings()
+
+              modImplementation "net.fabricmc:fabric-loader:0.18.4"
+
+              modImplementation "net.fabricmc.fabric-api:fabric-api:0.141.1+1.21.11"
+          }
+
+          java {
+              sourceCompatibility = JavaVersion.VERSION_21
+              targetCompatibility = JavaVersion.VERSION_21
+          }
+
+          tasks.withType(JavaCompile).configureEach {
+              options.release = 21
+              options.encoding = 'UTF-8'
+          }
+          EOF
+
+      - name: Create Fabric configuration
+        run: |
+          cat > src/main/resources/fabric.mod.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "aetherclient",
+            "version": "0.1.0",
+            "name": "Aether Client",
+            "description": "Visual interface for Minecraft 1.21.11",
+            "authors": ["Aether"],
+            "environment": "client",
+            "entrypoints": {
+              "client": [
+                "dev.aether.AetherClient"
+              ]
+            },
+            "depends": {
+              "fabricloader": ">=0.18.0",
+              "minecraft": "1.21.11",
+              "java": ">=21",
+              "fabric-api": "*"
+            }
+          }
+          EOF
+
+      - name: Create client
+        run: |
+          cat > src/main/java/dev/aether/AetherClient.java <<'EOF'
+          package dev.aether;
+
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.minecraft.client.KeyMapping;
+          import org.lwjgl.glfw.GLFW;
+
+          public final class AetherClient implements ClientModInitializer {
+
+              private static KeyMapping menu;
+
+              @Override
+              public void onInitializeClient() {
+
+                  menu = KeyBindingHelper.registerKeyBinding(
+                      new KeyMapping(
+                          "Aether Client",
+                          InputConstants.Type.KEYSYM,
+                          GLFW.GLFW_KEY_RIGHT_SHIFT,
+                          KeyMapping.Category.MISC
+                      )
+                  );
+
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      while (menu.consumeClick()) {
+                          if (client.player != null && client.screen == null) {
+                              client.setScreen(new AetherScreen());
+                          }
+                      }
+                  });
+              }
+          }
+          EOF
+
+      - name: Create visual interface
+        run: |
+          cat > src/main/java/dev/aether/AetherScreen.java <<'EOF'
+          package dev.aether;
+
+          import net.minecraft.client.gui.GuiGraphics;
+          import net.minecraft.client.gui.screens.Screen;
+          import net.minecraft.client.input.MouseButtonEvent;
+          import net.minecraft.network.chat.Component;
+
+          public final class AetherScreen extends Screen {
+
+              private static final int WHITE = 0xFFF2F5FF;
+              private static final int MUTED = 0xFF8994B0;
+              private static final int ACCENT = 0xFF8995FF;
+              private static final int PANEL = 0xED101420;
+              private static final int CARD = 0xE91B2234;
+
+              private final String[] categories = {
+                  "Визуал",
+                  "Оптимизация",
+                  "Интерфейс"
+              };
+
+              private int selected = 0;
+
+              private int x;
+              private int y;
+              private int w;
+              private int h;
+
+              private long opened;
+
+              public AetherScreen() {
+                  super(Component.literal("Aether Client"));
+              }
+
+              @Override
+              protected void init() {
+
+                  w = Math.min(520, width - 20);
+                  h = Math.min(310, height - 20);
+
+                  x = (width - w) / 2;
+                  y = (height - h) / 2;
+
+                  opened = System.nanoTime();
+              }
+
+              private int animatedY() {
+
+                  double progress = Math.min(
+                      1.0,
+                      (System.nanoTime() - opened) / 230000000.0
+                  );
+
+                  return y + (int) (
+                      20 * Math.pow(1.0 - progress, 3)
+                  );
+              }
+
+              private void rounded(
+                  GuiGraphics g,
+                  int x, int y,
+                  int w, int h,
+                  int r, int color
+              ) {
+
+                  if (w <= 0 || h <= 0) return;
+
+                  r = Math.min(
+                      r,
+                      Math.min(w, h) / 2
+                  );
+
+                  g.fill(
+                      x, y + r,
+                      x + w, y + h - r,
+                      color
+                  );
+
+                  for (int i = 0; i < r; i++) {
+
+                      double d = r - i - 0.5;
+
+                      int offset = (int) Math.round(
+                          r - Math.sqrt(r * r - d * d)
+                      );
+
+                      g.fill(
+                          x + offset,
+                          y + i,
+                          x + w - offset,
+                          y + i + 1,
+                          color
+                      );
+
+                      g.fill(
+                          x + offset,
+                          y + h - i - 1,
+                          x + w - offset,
+                          y + h - i,
+                          color
+                      );
+                  }
+              }
+
+              private boolean hovered(
+                  double mx, double my,
+                  int x, int y,
+                  int w, int h
+              ) {
+                  return mx >= x
+                      && my >= y
+                      && mx < x + w
+                      && my < y + h;
+              }
+
+              private int tabWidth() {
+                  return Math.max(
+                      35,
+                      Math.min(82, (w - 105) / 3)
+                  );
+              }
+
+              private int tabStart() {
+                  return x + w - tabWidth() * 3 - 23;
+              }
+
+              @Override
+              public void renderBackground(
+                  GuiGraphics g,
+                  int mx, int my,
+                  float delta
+              ) {
+                  g.fill(
+                      0, 0,
+                      width, height,
+                      0x78060812
+                  );
+              }
+
+              @Override
+              public void render(
+                  GuiGraphics g,
+                  int mx, int my,
+                  float delta
+              ) {
+
+                  int top = animatedY();
+
+                  // Window shadow
+
+                  for (int i = 7; i > 0; i--) {
+                      rounded(
+                          g,
+                          x - i,
+                          top - i + 3,
+                          w + i * 2,
+                          h + i * 2,
+                          14 + i,
+                          0x0A000000
+                      );
+                  }
+
+                  // Main panel
+
+                  rounded(
+                      g, x, top,
+                      w, h,
+                      14, PANEL
+                  );
+
+                  // Header
+
+                  rounded(
+                      g,
+                      x + 5,
+                      top + 5,
+                      w - 10,
+                      36,
+                      10,
+                      0xE9192031
+                  );
+
+                  // Logo
+
+                  rounded(
+                      g,
+                      x + 14,
+                      top + 13,
+                      20, 20,
+                      7,
+                      ACCENT
+                  );
+
+                  g.drawString(
+                      font,
+                      "A",
+                      x + 21,
+                      top + 19,
+                      WHITE,
+                      false
+                  );
+
+                  g.drawString(
+                      font,
+                      "Aether",
+                      x + 41,
+                      top + 19,
+                      WHITE,
+                      false
+                  );
+
+                  // Navigation
+
+                  int tw = tabWidth();
+
+                  for (int i = 0; i < categories.length; i++) {
+
+                      int tx = tabStart() + i * (tw + 4);
+                      int ty = top + 12;
+
+                      boolean over = hovered(
+                          mx, my,
+                          tx, ty,
+                          tw, 22
+                      );
+
+                      int background = selected == i
+                          ? 0x458995FF
+                          : over
+                              ? 0xFF29334A
+                              : 0x00000000;
+
+                      rounded(
+                          g, tx, ty,
+                          tw, 22,
+                          7, background
+                      );
+
+                      String label = font.plainSubstrByWidth(
+                          categories[i],
+                          tw - 6
+                      );
+
+                      g.drawString(
+                          font,
+                          label,
+                          tx + (tw - font.width(label)) / 2,
+                          ty + 7,
+                          selected == i
+                              ? ACCENT
+                              : over ? WHITE : MUTED,
+                          false
+                      );
+                  }
+
+                  // Separator
+
+                  g.fill(
+                      x + 15,
+                      top + 46,
+                      x + w - 15,
+                      top + 47,
+                      0x60374663
+                  );
+
+                  // Category title
+
+                  g.drawString(
+                      font,
+                      categories[selected],
+                      x + 15,
+                      top + 57,
+                      WHITE,
+                      false
+                  );
+
+                  String amount = "0 модулей";
+
+                  g.drawString(
+                      font,
+                      amount,
+                      x + w - 15 - font.width(amount),
+                      top + 57,
+                      MUTED,
+                      false
+                  );
+
+                  // Empty module cards
+
+                  int columns = w >= 360 ? 3 : 2;
+                  int gap = 8;
+
+                  int cw = (
+                      w - 30 - gap * (columns - 1)
+                  ) / columns;
+
+                  int ch = (h - 115) / 2;
+
+                  if (ch > 10) {
+
+                      for (int i = 0; i < columns * 2; i++) {
+
+                          int cx = x + 15
+                              + (i % columns) * (cw + gap);
+
+                          int cy = top + 75
+                              + (i / columns) * (ch + gap);
+
+                          boolean over = hovered(
+                              mx, my,
+                              cx, cy,
+                              cw, ch
+                          );
+
+                          rounded(
+                              g,
+                              cx, cy,
+                              cw, ch,
+                              10,
+                              over
+                                  ? 0xAA6575BA
+                                  : 0x75384763
+                          );
+
+                          rounded(
+                              g,
+                              cx + 1,
+                              cy + 1,
+                              cw - 2,
+                              ch - 2,
+                              9,
+                              over
+                                  ? 0xF0232C43
+                                  : CARD
+                          );
+                      }
+                  }
+
+                  // Footer
+
+                  g.fill(
+                      x + 15,
+                      top + h - 25,
+                      x + w - 15,
+                      top + h - 24,
+                      0x60374663
+                  );
+
+                  g.drawString(
+                      font,
+                      "Aether v0.1",
+                      x + 15,
+                      top + h - 16,
+                      MUTED,
+                      false
+                  );
+
+                  String version = "Fabric 1.21.11";
+
+                  g.drawString(
+                      font,
+                      version,
+                      x + w - 15 - font.width(version),
+                      top + h - 16,
+                      MUTED,
+                      false
+                  );
+
+                  super.render(g, mx, my, delta);
+              }
+
+              @Override
+              public boolean mouseClicked(
+                  MouseButtonEvent event,
+                  boolean doubleClick
+              ) {
+
+                  if (event.button() == 0) {
+
+                      int tw = tabWidth();
+
+                      for (int i = 0; i < categories.length; i++) {
+
+                          int tx = tabStart() + i * (tw + 4);
+
+                          if (hovered(
+                              event.x(),
+                              event.y(),
+                              tx,
+                              animatedY() + 12,
+                              tw,
+                              22
+                          )) {
+                              selected = i;
+                              return true;
+                          }
+                      }
+                  }
+
+                  return super.mouseClicked(event, doubleClick);
+              }
+
+              @Override
+              public boolean isPauseScreen() {
+                  return false;
+              }
+          }
+          EOF
+
+      - name: Compile Aether Client
+        run: gradle clean build --stacktrace
+
+      - name: Upload Minecraft Mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: AetherClient-1.21.11
+          path: build/libs/AetherClient-1.21.11.jar
+          if-no-files-found: error
+          retention-days: 30
